@@ -1550,6 +1550,15 @@ function laporan(data, p) {
   return { p, tx, awal, akhir, mutasi, saldoAwal: totalSaldo(awal), saldoAkhir: totalSaldo(akhir), masuk: jumlah(tx, t => t.masuk), keluar: jumlah(tx, t => t.keluar) };
 }
 
+// Buku besar satu akun: saldo berjalan mulai dari saldo terbawa (0 untuk akun yang melebur ke Kas),
+// lalu mutasi akun penjualan pasangannya, sehingga saldo akhirnya sama dengan neraca.
+function bukuAkun(lap, kode) {
+  const terbawa = akunSaldo(kode) === kode, awal = terbawa ? lap.awal[kode] || 0 : 0; let s = awal;
+  const baris = lap.tx.filter(t => t.akun === kode).map(t => ({ t, saldo: s += t.masuk - t.keluar }));
+  const pasangan = AKUN.filter(a => a.ke === kode && lap.mutasi[a.kode]).map(a => ({ kode: a.kode, ...lap.mutasi[a.kode], saldo: s += lap.mutasi[a.kode].masuk - lap.mutasi[a.kode].keluar }));
+  return { terbawa, awal, baris, pasangan, akhir: s, ada: !!(awal || s || baris.length || pasangan.length) };
+}
+
 // Susunan 'buku' = seperti sheet NERACA di Excel; 'baku' = harta di kiri, sumber dana di kanan.
 function neraca(lap, susunan) {
   const kode = [KAS, ...AKUN.map(a => a.kode)];
@@ -1613,7 +1622,7 @@ function sahkan(d) {
   return d;
 }
 
-if (typeof module !== 'undefined') module.exports = { AKUN, AKUN_MAP, KAS, laporan, neraca, nomorBaru, nomorUntuk, nomorBentrok, periksa, kunciDobel, sahkan, geserBulan, hariAkhir };
+if (typeof module !== 'undefined') module.exports = { AKUN, AKUN_MAP, KAS, laporan, neraca, bukuAkun, nomorBaru, nomorUntuk, nomorBentrok, periksa, kunciDobel, sahkan, geserBulan, hariAkhir };
 </script>
 <script>// ── Tampilan & penyimpanan ──
 const KUNCI = 'neraca_pondok_v1';
@@ -1778,12 +1787,15 @@ const HAL = {
 const kop = j => `<div class="kop"><h2>${esc(j)}</h2><p>Pondok Pesantren Al Imam Asy Syafi'i Tarakan</p><p>Bulan ${namaBulan(periode)}</p></div>`;
 const ttd = () => `<div class="ttd"><div>Mengetahui,<b>${esc(data.mudir) || '…………………'}</b>Mudir</div><div>Tarakan, ${hariAkhir(periode)} ${namaBulan(periode)}<b>${esc(data.bendahara) || '…………………'}</b>Bendahara</div></div>`;
 function bukuBesar(L, sheet) {
-  const anak = AKUN.filter(a => a.induk === sheet), isi = anak.filter(a => L.mutasi[a.kode]), sepi = anak.filter(a => !L.mutasi[a.kode]);
-  const jml = f => jumlah(isi, a => L.mutasi[a.kode][f]);
+  const anak = AKUN.filter(a => a.induk === sheet).map(a => ({ ...a, b: bukuAkun(L, a.kode) })), isi = anak.filter(a => a.b.ada), sepi = anak.filter(a => !a.b.ada);
+  const jml = f => jumlah(anak, a => L.mutasi[a.kode]?.[f] || 0);
+  const baris = (tgl, no, ket, m, k, s) => `<tr><td class="tgl">${tgl}</td><td>${no}</td><td>${ket}</td><td class="num">${nol(m)}</td><td class="num">${nol(k)}</td><td class="num">${angka(s)}</td></tr>`;
+  const akun = ({ kode, nama, sifat, ke, b }) => { const m = jumlah([...b.baris.map(x => x.t), ...b.pasangan], x => x.masuk), k = jumlah([...b.baris.map(x => x.t), ...b.pasangan], x => x.keluar);
+    return `<h3 class="sub">${kode} ${esc(nama)}</h3>${tabel(['Tanggal', 'No.', 'Keterangan', '>Masuk', '>Keluar', '>Saldo'], `<tbody>${b.terbawa ? baris('', '', '<b>Saldo awal</b>', 0, 0, b.awal) : ''}${b.baris.map(({ t, saldo }) => baris(tglPendek(t.tgl), esc(t.no), esc(t.ket), t.masuk, t.keluar, saldo)).join('')}${b.pasangan.map(x => baris('', '', `Dari ${x.kode} ${esc(namaAkun(x.kode))}`, x.masuk, x.keluar, x.saldo)).join('')}</tbody><tfoot><tr><td colspan="3">Jumlah${ke ? ` (dipindahkan ke ${ke} ${esc(namaAkun(ke))})` : sifat === 'umum' ? ' (melebur ke Kas dana umum)' : ''}</td><td class="num">${angka(m)}</td><td class="num">${angka(k)}</td><td class="num">${angka(b.akhir)}</td></tr></tfoot>`)}`; };
   return `${kop('BUKU BESAR ' + sheet + '.00 ' + KELOMPOK[sheet].toUpperCase())}
-  ${isi.map(a => { const m = L.mutasi[a.kode]; return `<h3 class="sub">${a.kode} ${esc(a.nama)}</h3>${tabel(['Tanggal', 'No.', 'Keterangan', '>Masuk', '>Keluar'], `<tbody>${L.tx.filter(t => t.akun === a.kode).map(t => `<tr><td class="tgl">${tglPendek(t.tgl)}</td><td>${esc(t.no)}</td><td>${esc(t.ket)}</td><td class="num">${nol(t.masuk)}</td><td class="num">${nol(t.keluar)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Jumlah</td><td class="num">${angka(m.masuk)}</td><td class="num">${angka(m.keluar)}</td></tr></tfoot>`)}`; }).join('') || '<p>Belum ada mutasi bulan ini.</p>'}
-  ${isi.length ? `<p class="aksi"><b>Total ${sheet}.00:</b> masuk ${rp(jml('masuk'))}, keluar ${rp(jml('keluar'))}</p>` : ''}
-  ${sepi.length ? `<p class="hint" style="margin-top:12px">Tanpa mutasi bulan ini: ${sepi.map(a => a.kode + ' ' + esc(a.nama)).join(', ')}.</p>` : ''}`;
+  ${isi.map(akun).join('') || '<p>Belum ada mutasi bulan ini.</p>'}
+  ${isi.length ? `<p class="aksi"><b>Total mutasi ${sheet}.00:</b> masuk ${rp(jml('masuk'))}, keluar ${rp(jml('keluar'))}</p><p class="hint">Saldo dalam kurung berarti uang yang sudah dipakai, ditanam, atau dipinjamkan.</p>` : ''}
+  ${sepi.length ? `<p class="hint" style="margin-top:12px">Tanpa saldo dan mutasi bulan ini: ${sepi.map(a => a.kode + ' ' + esc(a.nama)).join(', ')}.</p>` : ''}`;
 }
 
 // ── Cetak ──
@@ -1792,9 +1804,9 @@ const tombolCetak = () => '<button class="btn btn-primary" onclick="cetakLengkap
 function cetakLengkap() { cetakSemua = true; print(); }
 // Isi sama dengan sheet di Excel: laporan keuangan, neraca, neraca saldo, jurnal, lalu buku besar per kelompok.
 function laporanLengkap(L) {
-  const ada = k => L.tx.some(t => AKUN_MAP[t.akun].induk === k), kel = Object.keys(KELOMPOK), sepi = kel.filter(k => !ada(k));
+  const ada = k => AKUN.some(a => a.induk === k && bukuAkun(L, a.kode).ada), kel = Object.keys(KELOMPOK), sepi = kel.filter(k => !ada(k));
   return [...['keuangan', 'neraca', 'saldo'].map(k => LAP[k](L) + ttd()), HAL.jurnal(L), ...kel.filter(ada).map(k => bukuBesar(L, k))].map(x => `<section class="lembar">${x}</section>`).join('')
-    + (sepi.length ? `<p class="hint" style="margin-top:16px">Buku besar tanpa mutasi bulan ini: ${sepi.map(k => `${k}.00 ${KELOMPOK[k]}`).join(', ')}.</p>` : '');
+    + (sepi.length ? `<p class="hint" style="margin-top:16px">Buku besar tanpa saldo dan mutasi bulan ini: ${sepi.map(k => `${k}.00 ${KELOMPOK[k]}`).join(', ')}.</p>` : '');
 }
 const LAP = {
   keuangan(L) {
