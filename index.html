@@ -1426,7 +1426,8 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outlin
   #tblJurnal td.aksi-sel { grid-column: 1 / -1; margin-top: 6px; text-align: left; }
 }
 @media print {
-  @page { size: A4; margin: 14mm; }
+  @page { size: A4; margin: 14mm; @bottom-right { content: 'Halaman ' counter(page) ' dari ' counter(pages); font: 9px sans-serif; color: #555; } }
+  .lembar + .lembar { break-before: page; } .sub, tr.kepala { break-after: avoid; }
   .sidebar, .topbar, .no-print, .toast { display: none !important; }
   body, .main-content { background: #fff; padding: 0; margin: 0; } .card { box-shadow: none; padding: 0; }
   table { min-width: 0; font-size: 10.5px; } th, td { padding: 4px 6px; } th { color: #000; background: #eee; }
@@ -1715,7 +1716,8 @@ function gambar() {
   const akhir = [periode, hariIni().slice(0, 7), ...data.tx.map(t => bulanDari(t.tgl))].sort().pop();
   let opsi = ''; for (let p = data.mulai; p <= akhir; p = geserBulan(p, 1)) opsi = `<option value="${p}" ${p === periode ? 'selected' : ''}>${namaBulan(p)}</option>` + opsi;
   $('periode').innerHTML = opsi;
-  $('isi').innerHTML = HAL[halaman](laporan(data, periode));
+  const L = laporan(data, periode);
+  $('isi').innerHTML = cetakSemua ? laporanLengkap(L) : HAL[halaman](L);
   if ($('popup').open) $('popup').innerHTML = formJurnal();
 }
 
@@ -1735,31 +1737,26 @@ const HAL = {
   },
 
   jurnal(L) {
-    let s = L.saldoAwal; const q = cari.toLowerCase();
+    let s = L.saldoAwal; const q = cetakSemua ? '' : cari.toLowerCase();
     const baris = L.tx.map(t => { s += t.masuk - t.keluar; return [t, s]; }).filter(([t]) => !q || `${t.no} ${t.ket} ${t.akun} ${namaAkun(t.akun)}`.toLowerCase().includes(q));
     const awal = q ? '' : `<tr class="kepala"><td></td><td></td><td class="ket">Saldo awal</td><td></td><td></td><td></td><td class="num">${angka(L.saldoAwal)}</td><td></td></tr>`;
     if (terbaruDiAtas) baris.reverse();
-    return `${formJurnal()}<div class="card"><div class="filter-row no-print"><input type="text" id="cari" aria-label="Cari transaksi" placeholder="Cari nama, nomor, atau akun" value="${esc(cari)}" oninput="cariJurnal(this.value)"><button class="btn btn-outline" onclick="print()">Cetak / PDF</button></div>
+    return `${cetakSemua ? '' : formJurnal()}<div class="card"><div class="filter-row no-print"><input type="text" id="cari" aria-label="Cari transaksi" placeholder="Cari nama, nomor, atau akun" value="${esc(cari)}" oninput="cariJurnal(this.value)">${tombolCetak()}</div>
     <div class="kop-cetak">${kop('JURNAL MUTASI KAS')}</div>
     ${tabel(['Tanggal', 'No.', 'Keterangan', 'Akun', '>Masuk', '>Keluar', '>Saldo', ''], `<tbody>${terbaruDiAtas ? '' : awal}${baris.map(([t, x]) => `<tr><td>${tglPendek(t.tgl)}</td><td>${esc(t.no)}</td><td class="ket">${esc(t.ket)}</td><td title="${esc(namaAkun(t.akun))}">${t.akun}</td><td class="num masuk">${nol(t.masuk)}</td><td class="num keluar">${nol(t.keluar)}</td><td class="num saldo">${angka(x)}</td><td class="aksi-sel no-print"><button class="btn btn-outline btn-sm" onclick="ubah('${esc(t.id)}')">Ubah</button> <button class="btn btn-danger btn-sm" onclick="hapus('${esc(t.id)}')">Hapus</button></td></tr>`).join('') || (q ? kosong(8, 'Tidak ada yang cocok') : '')}${terbaruDiAtas ? awal : ''}</tbody><tfoot><tr><td colspan="4" class="ket">Jumlah${q ? ' yang ditampilkan' : ''}</td><td class="num">${angka(jumlah(baris, b => b[0].masuk))}</td><td class="num">${angka(jumlah(baris, b => b[0].keluar))}</td><td class="num saldo">${q ? '' : angka(L.saldoAkhir)}</td><td></td></tr></tfoot>`, 'tblJurnal')}</div>`;
   },
 
   buku(L) {
-    const anak = AKUN.filter(a => a.induk === sheet), isi = anak.filter(a => L.mutasi[a.kode]), sepi = anak.filter(a => !L.mutasi[a.kode]);
-    const jml = f => jumlah(isi, a => L.mutasi[a.kode][f]);
     return `<div class="kelas-chips no-print">${Object.entries(KELOMPOK).map(([k, n]) => { const c = L.tx.filter(t => AKUN_MAP[t.akun].induk === k).length; return `<button class="kchip ${k === sheet ? 'active' : ''}" aria-pressed="${k === sheet}" onclick="sheet='${k}';gambar()">${k}.00 ${n}${c ? ` (${c})` : ''}</button>`; }).join('')}</div>
-    <div class="card"><div class="filter-row no-print"><button class="btn btn-outline" onclick="print()">Cetak / PDF</button><span class="hint">Angka dalam kurung di tombol adalah banyaknya catatan bulan ini.</span></div>
-    ${kop('BUKU BESAR ' + sheet + '.00 ' + KELOMPOK[sheet].toUpperCase())}
-    ${isi.map(a => { const m = L.mutasi[a.kode]; return `<h3 class="sub">${a.kode} ${esc(a.nama)}</h3>${tabel(['Tanggal', 'No.', 'Keterangan', '>Masuk', '>Keluar'], `<tbody>${L.tx.filter(t => t.akun === a.kode).map(t => `<tr><td class="tgl">${tglPendek(t.tgl)}</td><td>${esc(t.no)}</td><td>${esc(t.ket)}</td><td class="num">${nol(t.masuk)}</td><td class="num">${nol(t.keluar)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Jumlah</td><td class="num">${angka(m.masuk)}</td><td class="num">${angka(m.keluar)}</td></tr></tfoot>`)}`; }).join('') || '<p>Belum ada mutasi bulan ini.</p>'}
-    ${isi.length ? `<p class="aksi"><b>Total ${sheet}.00:</b> masuk ${rp(jml('masuk'))}, keluar ${rp(jml('keluar'))}</p>` : ''}
-    ${sepi.length ? `<p class="hint" style="margin-top:12px">Tanpa mutasi bulan ini: ${sepi.map(a => a.kode + ' ' + esc(a.nama)).join(', ')}.</p>` : ''}</div>`;
+    <div class="card"><div class="filter-row no-print">${tombolCetak()}<span class="hint">Angka dalam kurung di tombol adalah banyaknya catatan bulan ini.</span></div>
+    ${bukuBesar(L, sheet)}</div>`;
   },
 
   laporan(L) {
     const T = { keuangan: 'Laporan Keuangan', neraca: 'Neraca', saldo: 'Neraca Saldo' };
     return `<div class="tabs no-print">${Object.entries(T).map(([k, v]) => `<button class="tab ${k === tab ? 'active' : ''}" onclick="tab='${k}';gambar()">${v}</button>`).join('')}</div>
-    <div class="card"><div class="filter-row no-print"><button class="btn btn-primary" onclick="print()">Cetak / PDF</button>${tab === 'neraca' ? `<select aria-label="Susunan neraca" onchange="susunan=this.value;gambar()" style="max-width:300px"><option value="buku">Susunan seperti Excel</option><option value="baku" ${susunan === 'baku' ? 'selected' : ''}>Susunan baku (harta di kiri)</option></select>` : ''}</div>${LAP[tab](L)}
-    <div class="ttd"><div>Mengetahui,<b>${esc(data.mudir) || '…………………'}</b>Mudir</div><div>Tarakan, ${hariAkhir(periode)} ${namaBulan(periode)}<b>${esc(data.bendahara) || '…………………'}</b>Bendahara</div></div></div>`;
+    <div class="card"><div class="filter-row no-print">${tombolCetak()}${tab === 'neraca' ? `<select aria-label="Susunan neraca" onchange="susunan=this.value;gambar()" style="max-width:300px"><option value="buku">Susunan seperti Excel</option><option value="baku" ${susunan === 'baku' ? 'selected' : ''}>Susunan baku (harta di kiri)</option></select>` : ''}</div>${LAP[tab](L)}
+    ${ttd()}</div>`;
   },
 
   periksa() {
@@ -1779,6 +1776,26 @@ const HAL = {
 };
 
 const kop = j => `<div class="kop"><h2>${esc(j)}</h2><p>Pondok Pesantren Al Imam Asy Syafi'i Tarakan</p><p>Bulan ${namaBulan(periode)}</p></div>`;
+const ttd = () => `<div class="ttd"><div>Mengetahui,<b>${esc(data.mudir) || '…………………'}</b>Mudir</div><div>Tarakan, ${hariAkhir(periode)} ${namaBulan(periode)}<b>${esc(data.bendahara) || '…………………'}</b>Bendahara</div></div>`;
+function bukuBesar(L, sheet) {
+  const anak = AKUN.filter(a => a.induk === sheet), isi = anak.filter(a => L.mutasi[a.kode]), sepi = anak.filter(a => !L.mutasi[a.kode]);
+  const jml = f => jumlah(isi, a => L.mutasi[a.kode][f]);
+  return `${kop('BUKU BESAR ' + sheet + '.00 ' + KELOMPOK[sheet].toUpperCase())}
+  ${isi.map(a => { const m = L.mutasi[a.kode]; return `<h3 class="sub">${a.kode} ${esc(a.nama)}</h3>${tabel(['Tanggal', 'No.', 'Keterangan', '>Masuk', '>Keluar'], `<tbody>${L.tx.filter(t => t.akun === a.kode).map(t => `<tr><td class="tgl">${tglPendek(t.tgl)}</td><td>${esc(t.no)}</td><td>${esc(t.ket)}</td><td class="num">${nol(t.masuk)}</td><td class="num">${nol(t.keluar)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Jumlah</td><td class="num">${angka(m.masuk)}</td><td class="num">${angka(m.keluar)}</td></tr></tfoot>`)}`; }).join('') || '<p>Belum ada mutasi bulan ini.</p>'}
+  ${isi.length ? `<p class="aksi"><b>Total ${sheet}.00:</b> masuk ${rp(jml('masuk'))}, keluar ${rp(jml('keluar'))}</p>` : ''}
+  ${sepi.length ? `<p class="hint" style="margin-top:12px">Tanpa mutasi bulan ini: ${sepi.map(a => a.kode + ' ' + esc(a.nama)).join(', ')}.</p>` : ''}`;
+}
+
+// ── Cetak ──
+let cetakSemua = false;
+const tombolCetak = () => '<button class="btn btn-primary" onclick="cetakLengkap()">Cetak laporan lengkap</button><button class="btn btn-outline" onclick="print()">Cetak halaman ini</button>';
+function cetakLengkap() { cetakSemua = true; print(); }
+// Isi sama dengan sheet di Excel: laporan keuangan, neraca, neraca saldo, jurnal, lalu buku besar per kelompok.
+function laporanLengkap(L) {
+  const ada = k => L.tx.some(t => AKUN_MAP[t.akun].induk === k), kel = Object.keys(KELOMPOK), sepi = kel.filter(k => !ada(k));
+  return [...['keuangan', 'neraca', 'saldo'].map(k => LAP[k](L) + ttd()), HAL.jurnal(L), ...kel.filter(ada).map(k => bukuBesar(L, k))].map(x => `<section class="lembar">${x}</section>`).join('')
+    + (sepi.length ? `<p class="hint" style="margin-top:16px">Buku besar tanpa mutasi bulan ini: ${sepi.map(k => `${k}.00 ${KELOMPOK[k]}`).join(', ')}.</p>` : '');
+}
 const LAP = {
   keuangan(L) {
     const sisi = (f, j) => { const b = AKUN.filter(a => L.mutasi[a.kode]?.[f]); return `<tr class="kepala"><td colspan="2">${j}</td></tr>${b.map(a => `<tr><td>${f === 'masuk' && a.kode === '501.01' ? 'Donasi Uang Beras' : esc(a.nama)}${(f === 'masuk' && a.arah === 'k') || (f === 'keluar' && a.arah === 'm') ? ' (koreksi)' : ''}</td><td class="num">${angka(L.mutasi[a.kode][f])}</td></tr>`).join('')}<tr class="sum"><td>Jumlah ${j.toLowerCase()}</td><td class="num">${angka(L[f])}</td></tr>`; };
@@ -1946,8 +1963,9 @@ async function pulihkan(el) {
 const periodeAwal = () => data.tx.map(t => bulanDari(t.tgl)).sort().pop() || data.mulai;
 
 // Di layar yang terbaru di atas; di kertas urut tanggal dengan saldo berjalan.
-addEventListener('beforeprint', () => { terbaruDiAtas = false; gambar(); });
-addEventListener('afterprint', () => { terbaruDiAtas = true; gambar(); });
+const JUDUL = document.title;
+addEventListener('beforeprint', () => { if (!data) return; terbaruDiAtas = false; document.title = `${cetakSemua ? 'Laporan Lengkap' : MENU[halaman][0]} ${namaBulan(periode)}`; gambar(); });
+addEventListener('afterprint', () => { if (!data) return; terbaruDiAtas = true; cetakSemua = false; document.title = JUDUL; gambar(); });
 
 async function mulai() {
   if (online) {
