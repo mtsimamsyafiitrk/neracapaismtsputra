@@ -1438,6 +1438,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outlin
 .masuk-hal .card { width: 100%; max-width: 380px; } .masuk-hal h1 { font-size: 20px; color: var(--primary); }
 .masuk-hal .form-group { margin-top: 14px; } .masuk-hal .btn { width: 100%; justify-content: center; margin-top: 18px; }
 .lihat .hanya-isi, .lihat .aksi-sel { display: none !important; }
+#popup { width: min(760px, calc(100vw - 24px)); max-height: 92vh; margin: auto; padding: 0; border: 0; border-radius: 16px; overflow: auto; background: #fff; }
+#popup::backdrop { background: rgba(0, 0, 0, .5); } #popup .card { box-shadow: none; }
+#popup .total, #popup form > .hint { display: none; } #popup .aksi .btn-danger { margin-right: auto; }
 </style>
 </head>
 <body>
@@ -1448,6 +1451,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outlin
   <div id="mPesan"></div><button class="btn btn-primary">Masuk</button>
 </div></form>
 <div id="sidebarBackdrop" class="overlay-backdrop" onclick="tutupMenu()"></div>
+<dialog id="popup" aria-label="Ubah catatan" onclose="popupTertutup()"></dialog>
 <div class="toast" id="toast" role="status"></div>
 <div class="app-shell">
 <aside class="sidebar" id="sidebar">
@@ -1665,6 +1669,7 @@ async function server(aksi, isi) {
 function simpanToken(t) { token = t; try { t ? localStorage.setItem(KUNCI_MASUK, t) : localStorage.removeItem(KUNCI_MASUK); } catch { /* cukup di memori */ } }
 function keluar() { simpanToken(null); location.reload(); }
 function halamanMasuk(pesan) {
+  $('popup').close();
   document.querySelector('.app-shell').hidden = true; $('masuk').hidden = false; $('mSandi').value = '';
   $('mPesan').innerHTML = pesan && `<div class="pesan salah" role="alert">${esc(pesan)}</div>`; $($('mNama').value ? 'mSandi' : 'mNama').focus();
 }
@@ -1711,6 +1716,7 @@ function gambar() {
   let opsi = ''; for (let p = data.mulai; p <= akhir; p = geserBulan(p, 1)) opsi = `<option value="${p}" ${p === periode ? 'selected' : ''}>${namaBulan(p)}</option>` + opsi;
   $('periode').innerHTML = opsi;
   $('isi').innerHTML = HAL[halaman](laporan(data, periode));
+  if ($('popup').open) $('popup').innerHTML = formJurnal();
 }
 
 const tabel = (kepala, isi, id = '') => `<div class="table-wrap"><table ${id && `id="${id}"`}><thead><tr>${kepala.map(k => `<th class="${k[0] === '>' ? 'num' : ''}">${k.replace('>', '')}</th>`).join('')}</tr></thead>${isi}</table></div>`;
@@ -1758,7 +1764,7 @@ const HAL = {
 
   periksa() {
     const h = periksa(data, periode);
-    const item = t => `${tglPendek(t.tgl)}, ${esc(t.no)}: ${esc(t.ket)} (${rp(t.masuk || t.keluar)}) <button class="btn btn-outline btn-sm hanya-isi" onclick="ubah('${esc(t.id)}')">Buka</button>`;
+    const item = t => `${tglPendek(t.tgl)}, ${esc(t.no)}: ${esc(t.ket)} (${rp(t.masuk || t.keluar)}) <button class="btn btn-outline btn-sm hanya-isi" onclick="ubah('${esc(t.id)}')">Perbaiki</button>`;
     return `<div class="card">${h.map(x => `<div class="temuan"><b>${x.jenis === 'dobel' ? 'Mungkin tercatat dua kali' : `Nomor ${esc(x.no)} dipakai di tanggal berbeda`}</b>${x.tx.map(item).join('<br>')}</div>`).join('') || '<p>Tidak ada yang perlu diperiksa di bulan ini.</p>'}</div>`;
   },
 
@@ -1825,7 +1831,7 @@ function formJurnal() {
     </div>`).join('')}
     <div id="fPesan"></div>
     <div class="aksi">${form.id || m ? '' : '<button type="button" class="btn btn-outline" onclick="tambahBaris()">＋ Rincian</button>'}<span class="total" id="fTotal">${rp(jumlah(form.baris, b => b.nominal))}</span>
-    ${form.id ? '<button type="button" class="btn btn-outline" onclick="buka(\'jurnal\')">Batal</button>' : ''}<button class="btn btn-primary">Simpan</button></div>
+    ${$('popup').open ? `<button type="button" class="btn btn-danger" onclick="hapus('${esc(form.id)}')">Hapus</button>` : ''}${form.id ? '<button type="button" class="btn btn-outline" onclick="tutupForm()">Batal</button>' : ''}<button class="btn btn-primary">Simpan</button></div>
     <p class="hint" style="margin-top:12px">${m ? 'Satu nomor D untuk satu rincian. Setelah disimpan, nomor berikutnya terisi sendiri.' : 'Satu slip boleh berisi beberapa rincian dengan akun berbeda. Untuk menambah rincian di tanggal lain, simpan dulu, ganti tanggalnya, lalu isi nomor slip yang sama.'}</p></form>`;
   }
 function formBaru(jenis, tglPilih) {
@@ -1884,7 +1890,7 @@ function hapusBaris(i) { form.baris.splice(i, 1); gambar(); }
 async function simpanForm(e) {
   e.preventDefault();
   const tombol = e.submitter || e.target.querySelector('.btn-primary');
-  const galat = t => { $('fPesan').innerHTML = `<div class="pesan salah" role="alert">${t}</div>`; };
+  const galat = t => { if ($('fPesan')) $('fPesan').innerHTML = `<div class="pesan salah" role="alert">${t}</div>`; };
   const no = form.no.trim().toUpperCase(), lama = data.tx.find(t => t.id === form.id);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.tgl) || bulanDari(form.tgl) < data.mulai) return galat(`Tanggal tidak boleh sebelum ${namaBulan(data.mulai)}.`);
   if (form.baris.some(b => !b.akun || !b.ket.trim() || !b.nominal)) return galat('Lengkapi akun, keterangan, dan nominal di setiap rincian.');
@@ -1897,19 +1903,25 @@ async function simpanForm(e) {
   tombol.disabled = true; tombol.textContent = 'Menyimpan…';
   try { await ubahData(lama ? 'ubah' : 'tambah', lama ? baru[0] : baru); }
   catch (g) { tombol.disabled = false; tombol.textContent = 'Simpan'; return galat('Belum tersimpan. ' + esc(g.message)); }
-  periode = bulanDari(form.tgl); toast(`${no} tersimpan`);
-  if (lama) buka('jurnal'); else mulaiInput(form.jenis, form.tgl);
+  if (!$('popup').open) periode = bulanDari(form.tgl);
+  toast(`${no} tersimpan`);
+  if (lama) tutupForm(); else mulaiInput(form.jenis, form.tgl);
 }
 function ubah(id) {
   const t = data.tx.find(x => x.id === id);
   form = { id, jenis: t.masuk ? 'masuk' : 'keluar', tgl: t.tgl, no: t.no, nama: '', kelas: '', baris: [{ akun: t.akun, ket: t.ket, nominal: t.masuk || t.keluar, bln: '' }] };
+  // Dari Periksa Data, perbaikan dibuka sebagai popup supaya daftar temuannya tetap di tempat.
+  if (halaman === 'periksa') { $('popup').showModal(); return gambar(); }
   halaman = 'jurnal'; gambar(); scrollTo(0, 0);
 }
+function tutupForm() { if ($('popup').open) $('popup').close(); else buka('jurnal'); }
+function popupTertutup() { $('popup').innerHTML = ''; if (data) { form = formBaru('masuk'); gambar(); } }
 async function hapus(id) {
   const t = data.tx.find(x => x.id === id);
   if (!confirm(`Hapus ${t.no}, ${t.ket}, ${rp(t.masuk || t.keluar)}?`)) return;
   try { await ubahData('hapus', id); } catch (g) { return alert('Belum terhapus. ' + g.message); }
-  gambar(); toast('Transaksi dihapus');
+  if ($('popup').open) $('popup').close(); else gambar();
+  toast('Transaksi dihapus');
 }
 function cariJurnal(v) { cari = v; gambar(); const c = $('cari'); c.focus(); c.setSelectionRange(v.length, v.length); }
 
